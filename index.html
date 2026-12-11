@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AdegaFlow ERP — Estoque, PDV & Fiscal Integrado</title>
+  <!-- Fontes Inter e JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- CSS Separado -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ========================================================================
+       CABEÇALHO SUPERIOR (RBAC, SEFAZ, CERTIFICADO A1 & ALERTAS FEFO)
+       ======================================================================== -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">🍷</div>
+      <div class="brand-title">
+        <h1>Mega Adega <span class="badge-version">v2.4 FISCAL</span></h1>
+        <span>Estoque FEFO • PDV Varejo/Atacado • NFC-e / NF-e</span>
+      </div>
+    </div>
+
+    <div class="system-indicators">
+      <!-- Status SEFAZ (RF14 - Contingência Offline) -->
+      <div class="status-pill" id="btn-toggle-sefaz" title="Clique para simular queda ou retorno da SEFAZ (RF14)">
+        <span class="dot online" id="sefaz-dot"></span>
+        <span>SEFAZ: <strong id="sefaz-label" style="color:var(--success);">ONLINE (200ms)</strong></span>
+      </div>
+
+      <!-- Certificado Digital A1 (RNF05) -->
+      <div class="status-pill" id="btn-cert-info" title="Status do Certificado Digital A1 (RNF05)">
+        <span class="dot warning"></span>
+        <span>Cert. A1: <strong style="color:var(--warning);">Vence em 24 dias</strong></span>
+      </div>
+
+      <!-- Alertas Estoque Mínimo / Validade (RF03 / RF05) -->
+      <div class="status-pill" id="btn-alerts-pill" title="Alertas de Estoque Mínimo e Vencimento FEFO">
+        <span class="dot danger"></span>
+        <span>Alertas: <strong id="alert-counter">0</strong></span>
+      </div>
+
+      <!-- Alternador de Perfil RBAC (RNF04) -->
+      <div class="rbac-switcher">
+        <div class="rbac-info">
+          <span style="color:var(--text-secondary);">Perfil Ativo (RBAC):</span>
+          <strong id="current-role-label">Operador de Caixa (João)</strong>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="btn-switch-role">Trocar Perfil</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       NAVEGAÇÃO PRINCIPAL
+       ======================================================================== -->
+  <nav class="nav-tabs" role="tablist">
+    <button class="tab-btn active" data-tab="tab-pdv">
+      🛒 Frente de Caixa (PDV) <span class="kbd-hint">F2 / F4</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-estoque">
+      📦 Estoque, Lotes (FEFO) & Compras XML <span class="badge-count warn" id="badge-stock-alerts">0</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-fiscal">
+      🧾 Módulo Fiscal (NFC-e / NF-e) <span class="badge-count" id="badge-contingencia">0 Offline</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-auditoria">
+      🛡️ Auditoria & Arquitetura Integrada <span class="badge-count" id="badge-logs">0</span>
+    </button>
+  </nav>
+
+  <!-- ========================================================================
+       CONTEÚDO PRINCIPAL
+       ======================================================================== -->
+  <main class="main-container">
+
+    <!-- ======================================================================
+         ABA 1: FRENTE DE CAIXA (PDV) & VENDAS (RF07 - RF11, RNF01, RNF08)
+         ====================================================================== -->
+    <section id="tab-pdv" class="tab-panel active">
+      <div class="pdv-grid">
+
+        <!-- Coluna Esquerda: Leitor EAN, Busca e Catálogo -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🍾 Catálogo & Leitor de Código de Barras (EAN)</div>
+            <div class="mode-toggle" title="RF02 / RF07: Alternar tabela de preço e unidade de venda">
+              <button type="button" id="mode-varejo" class="active">Varejo (Unidade)</button>
+              <button type="button" id="mode-atacado">Atacado (Caixa Fechada)</button>
+            </div>
+          </div>
+
+          <div class="pdv-toolbar">
+            <input type="text" id="pdv-search" class="input" placeholder="Bipar código EAN (ex: 7891001) ou buscar bebida... [Atalho: F2]" autocomplete="off" />
+            <select id="pdv-category-filter" class="select" style="width:auto; min-width:145px;">
+              <option value="ALL">Todas Categorias</option>
+              <option value="Vinho">Vinhos</option>
+              <option value="Cerveja">Cervejas</option>
+              <option value="Destilado">Destilados</option>
+              <option value="Não Alcoólico">Não Alcoólicos</option>
+              <option value="Combo">Combos / Kits</option>
+            </select>
+          </div>
+
+          <div class="shortcuts-bar">
+            <span>⚡ <strong>Atalhos:</strong> <span class="kbd-hint">F2</span> Buscar</span>
+            <span><span class="kbd-hint">F4</span> Finalizar Venda</span>
+            <span><span class="kbd-hint">ESC</span> Limpar Carrinho</span>
+            <span>🔒 Baixa automática por Lote FEFO (RF04)</span>
+          </div>
+
+          <div class="product-grid" id="pdv-product-grid">
+            <!-- Renderizado via JS -->
+          </div>
+        </div>
+
+        <!-- Coluna Direita: Carrinho, Regras Fiscais, Maioridade e Pagamento -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">🧾 Cupom de Venda Atual</div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-cart">Limpar [ESC]</button>
+          </div>
+
+          <div class="cart-list" id="pdv-cart-list">
+            <!-- Itens do carrinho via JS -->
+          </div>
+
+          <!-- RF11: Alerta obrigatório de maioridade +18 anos -->
+          <div class="age-alert" id="age-verification-box" style="display:none;">
+            <input type="checkbox" id="chk-age-verified" />
+            <label for="chk-age-verified" style="margin:0; color:#fde68a; cursor:pointer;">
+              <strong>⚠️ Venda de Bebida Alcoólica (RF11):</strong> Confirmo que verifiquei o documento do cliente (+18 anos).
+            </label>
+          </div>
+
+          <!-- Desconto e Documento Fiscal (RF12) -->
+          <div class="form-grid" style="margin-bottom:0.8rem;">
+            <div>
+              <label for="pdv-discount">Desconto (%) <span id="discount-limit-hint" style="color:var(--warning);">(Máx. Operador: 10%)</span></label>
+              <input type="number" id="pdv-discount" class="input" min="0" max="100" value="0" step="1" />
+            </div>
+            <div>
+              <label for="pdv-doc-type">Documento Fiscal (RF12)</label>
+              <select id="pdv-doc-type" class="select">
+                <option value="NFC-e">NFC-e (Consumidor Balcão)</option>
+                <option value="NF-e">NF-e (Venda B2B / Empresa)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:0.8rem;">
+            <div>
+              <label for="pdv-customer-doc" id="lbl-customer-doc">CPF na Nota (Opcional)</label>
+              <input type="text" id="pdv-customer-doc" class="input" placeholder="000.000.000-00" />
+            </div>
+            <div>
+              <label for="pdv-payment">Forma de Pagamento</label>
+              <select id="pdv-payment" class="select">
+                <option value="PIX">PIX Instantâneo</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Dinheiro">Dinheiro (Espécie)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Campo de Troco se Dinheiro -->
+          <div id="cash-change-box" class="cash-box" style="display:none;">
+            <div class="form-grid">
+              <div>
+                <label for="pdv-cash-received">Valor Recebido (R$)</label>
+                <input type="number" id="pdv-cash-received" class="input" step="0.01" min="0" placeholder="0.00" />
+              </div>
+              <div>
+                <label>Troco a Devolver</label>
+                <div id="pdv-change-output" class="mono change-value">R$ 0,00</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Totais e Tributos Estimados (ICMS-ST / IPI) -->
+          <div class="totals-box">
+            <div class="total-row">
+              <span>Subtotal Bruto:</span>
+              <span class="mono" id="cart-subtotal">R$ 0,00</span>
+            </div>
+            <div class="total-row">
+              <span>Desconto Aplicado:</span>
+              <span class="mono" id="cart-discount-val" style="color:var(--success);">- R$ 0,00</span>
+            </div>
+            <div class="total-row">
+              <span>Tributos Aprox. (ICMS-ST / IPI - RF13):</span>
+              <span class="mono" id="cart-taxes-val">R$ 0,00</span>
+            </div>
+            <div class="total-row grand">
+              <span>TOTAL A PAGAR:</span>
+              <span class="mono" id="cart-total" style="color:var(--gold-accent);">R$ 0,00</span>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-success btn-checkout" id="btn-checkout">
+            ✅ Finalizar Venda, Baixar Estoque & Emitir Nota [F4]
+          </button>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         ABA 2: ESTOQUE, LOTES (FEFO) & COMPRAS XML (RF01 - RF06)
+         ====================================================================== -->
+    <section id="tab-estoque" class="tab-panel">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">SKUs Cadastrados</div>
+          <div class="kpi-value" id="kpi-total-skus">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Unidades Físicas Disponíveis</div>
+          <div class="kpi-value" id="kpi-total-units" style="color:var(--success);">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Valor de Estoque (Custo)</div>
+          <div class="kpi-value" id="kpi-stock-value" style="color:var(--gold-accent);">R$ 0,00</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Alertas Críticos (Mínimo / Validade)</div>
+          <div class="kpi-value" id="kpi-critical-alerts" style="color:var(--danger);">0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">📦 Controle de Estoque & Lotes por Validade (FEFO - First Expired, First Out)</div>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-gold" id="btn-import-xml">📥 Simular Entrada via XML NF-e (RF06)</button>
+            <button type="button" class="btn btn-primary" id="btn-open-new-lot">+ Novo Lote / Entrada Manual</button>
+          </div>
+        </div>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>EAN / SKU</th>
+                <th>Produto</th>
+                <th>NCM / CEST</th>
+                <th>Lotes Ativos (Ordem FEFO)</th>
+                <th>Saldo Total</th>
+                <th>Estoque Mín.</th>
+                <th>Preço Varejo / Atacado</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="stock-table-body">
+              <!-- Renderizado via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         ABA 3: MÓDULO FISCAL (NFC-e / NF-e & CONTINGÊNCIA) (RF12 - RF16)
+         ====================================================================== -->
+    <section id="tab-fiscal" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">🧾 Documentos Fiscais Emitidos (NFC-e / NF-e)</div>
+          <div style="display:flex; gap:0.5rem;">
+            <button type="button" class="btn btn-gold" id="btn-sync-contingencia">🔄 Transmitir Fila Offline SEFAZ (RF15)</button>
+          </div>
+        </div>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Número / Série</th>
+                <th>Modelo</th>
+                <th>Data / Hora</th>
+                <th>Chave de Acesso (44 dígitos)</th>
+                <th>Valor Total</th>
+                <th>Status SEFAZ</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody id="fiscal-table-body">
+              <!-- Renderizado via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         ABA 4: AUDITORIA & ARQUITETURA INTEGRADA (RNF02, RNF04, RNF07)
+         ====================================================================== -->
+    <section id="tab-auditoria" class="tab-panel">
+      <div class="arch-flow">
+        <div class="arch-node" id="node-pdv">
+          <h4>1. Frente de Caixa (PDV)</h4>
+          <p>Validação +18 anos, tabela Varejo/Atacado, leitura EAN e trava RBAC de desconto.</p>
+        </div>
+        <div class="arch-node" id="node-fefo">
+          <h4>2. Motor de Estoque FEFO</h4>
+          <p>Consome automaticamente o lote com data de validade mais próxima (First Expired, First Out).</p>
+        </div>
+        <div class="arch-node" id="node-fiscal">
+          <h4>3. Mensageria Fiscal (SEFAZ)</h4>
+          <p>Geração XML assinado com Certificado A1, cálculo ICMS-ST/IPI e Contingência Offline.</p>
+        </div>
+        <div class="arch-node" id="node-audit">
+          <h4>4. Trilha de Auditoria</h4>
+          <p>Log imutável de operações críticas, cancelamentos fiscais e alterações de perfil.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">🛡️ Log de Auditoria do Sistema (RNF07)</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-export-logs">Exportar JSON</button>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Usuário / Perfil</th>
+                <th>Módulo</th>
+                <th>Ação Executada</th>
+                <th>Detalhes</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body">
+              <!-- Renderizado via JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ========================================================================
+       MODAL 1: DANFE / CUPOM TÉRMICO IMPRIMÍVEL
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modal-danfe">
+    <div class="modal">
+      <div class="modal-header no-print">
+        <h3 style="font-size:1rem;">🧾 Documento Auxiliar Fiscal (DANFE)</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-close-danfe">Fechar</button>
+      </div>
+      <div class="danfe-paper" id="danfe-content">
+        <!-- Preenchido via JS -->
+      </div>
+      <div class="no-print" style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
+        <button type="button" class="btn btn-primary" onclick="window.print()">🖨️ Imprimir Cupom</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 2: ENTRADA DE LOTE MANUAL (FEFO)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modal-new-lot">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 style="font-size:1rem;">📦 Registrar Entrada de Lote (FEFO)</h3>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-close-lot-modal">Fechar</button>
+      </div>
+      <form id="form-new-lot">
+        <div style="margin-bottom:0.8rem;">
+          <label for="lot-product-select">Produto</label>
+          <select id="lot-product-select" class="select" required></select>
+        </div>
+        <div class="form-grid" style="margin-bottom:0.8rem;">
+          <div>
+            <label for="lot-code">Código do Lote</label>
+            <input type="text" id="lot-code" class="input" placeholder="Ex: L-2027A" required />
+          </div>
+          <div>
+            <label for="lot-qty">Quantidade (Unidades)</label>
+            <input type="number" id="lot-qty" class="input" min="1" value="24" required />
+          </div>
+        </div>
+        <div style="margin-bottom:1rem;">
+          <label for="lot-expiry">Data de Validade (Obrigatório para FEFO)</label>
+          <input type="date" id="lot-expiry" class="input" required />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+          <button type="submit" class="btn btn-success">Salvar Entrada de Lote</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Container de Notificações Toast -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- JS Separado -->
+  <script src="script.js"></script>
+</body>
+</html>
